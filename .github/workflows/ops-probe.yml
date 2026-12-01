@@ -8,7 +8,7 @@ on:
       probe:
         description: 'Probe to run'
         type: choice
-        options: [fasttrack, fasttrack-collect, fasttrack-reports, lake, buildertrend, buildertrend-schedule, buildertrend-schedule-api, buildertrend-schedule-item, buildertrend-schedule-date-test, bt-schedule-rule, buildertrend-warranty, buildertrend-warranty-api, bt-warranty-rule, bt-bills-rule, buildertrend-bill-read, buildertrend-bill-delete, buildertrend-bills-list, buildertrend-bills-index, bt-jobs-history, buildertrend-lead-find, buildertrend-jobs-find, buildertrend-dailylog-check, buildertrend-bills, buildertrend-bill-form, buildertrend-bill-split, buildertrend-bill-api, buildertrend-bill-new, projectdox, bt-bill-create, buildertrend-page-calls, buildertrend-bill-open]
+        options: [fasttrack, fasttrack-collect, fasttrack-reports, lake, buildertrend, buildertrend-schedule, buildertrend-schedule-api, buildertrend-schedule-item, buildertrend-schedule-date-test, bt-schedule-rule, buildertrend-warranty, buildertrend-warranty-api, bt-warranty-rule, bt-bills-rule, buildertrend-bill-read, buildertrend-bill-delete, buildertrend-bills-list, buildertrend-bills-index, bt-jobs-history, buildertrend-lead-find, buildertrend-jobs-find, buildertrend-dailylog-check, buildertrend-bills, buildertrend-bill-form, buildertrend-bill-split, buildertrend-bill-api, buildertrend-bill-new, projectdox, bt-bill-create, buildertrend-page-calls, buildertrend-bill-open, buildertrend-job-fields]
         default: fasttrack
       arg:
         description: 'Optional argument (e.g. permit number)'
@@ -89,6 +89,9 @@ jobs:
             node collectors/buildertrend/bills_probe.mjs ${{ inputs.arg }}
           elif [ "${{ inputs.probe }}" = buildertrend-dailylog-check ]; then
             node collectors/buildertrend/daily_log_check.mjs 46506095 "PRIME - CT - Florida - 9370 N Jourden Dr" 43923049 "0003 - OC - Sunny Farm - 13107 SW 70TH LN"
+          elif [ "${{ inputs.probe }}" = buildertrend-job-fields ]; then
+            DEBUG=1 node collectors/buildertrend/job_fields.mjs | head -20
+            node -e "const d=require('./data/buildertrend/job_fields.json');const c={};for(const j of d.jobs)c[j.btStatus]=(c[j.btStatus]||0)+1;console.log('by status',c);console.log('no parcel:',d.jobs.filter(j=>!j.parcel).map(j=>j.name+' ['+j.btStatus+']').join(' | '))"
           elif [ "${{ inputs.probe }}" = buildertrend-jobs-find ]; then
             node collectors/buildertrend/jobs_find.mjs ${{ inputs.arg || 'Jourden Dandee Overlook Triana Medici Antioch Shorewood' }}
           elif [ "${{ inputs.probe }}" = buildertrend-lead-find ]; then
