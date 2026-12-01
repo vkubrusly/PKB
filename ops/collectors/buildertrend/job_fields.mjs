@@ -46,22 +46,24 @@ writeFileSync(join(OUT, 'job_fields_raw.json'), JSON.stringify({ cols, json, req
 // Rows: find the array of row objects in the response.
 const findRows = (o) => { if (Array.isArray(o) && o.length && typeof o[0] === 'object') return o; if (o && typeof o === 'object') for (const v of Object.values(o)) { const r = findRows(v); if (r) return r; } return null; };
 // The Jobs List opens filtered (Open jobs). Every job in Presale, Open and Warranty is wanted (Victor, 12/01/26:
-// "todas que estiverem no Buildertrend preciso você monitorando"): the job-status filter is key "3", as in the
-// job picker (1 Open, 5 Presale, 7 Warranty, 2 Closed). Closed jobs are left out.
+// "todas que estiverem no Buildertrend preciso você monitorando"): the Jobs List's job-status filter is key "0"
+// (the page opens with "0":"1", Open; values as in the job picker: 1 Open, 5 Presale, 7 Warranty, 2 Closed).
+// Closed jobs are left out.
 const STATUSES = { 1: 'Open', 5: 'Presale', 7: 'Warranty' };
 const withStatus = (o, st) => {
   if (Array.isArray(o)) return o.map((x) => withStatus(x, st));
   if (!o || typeof o !== 'object') return o;
   const out = {};
   for (const [k, v] of Object.entries(o)) {
-    if (k === 'filters' && typeof v === 'string') { try { const f = JSON.parse(v); f['3'] = st; out[k] = JSON.stringify(f); continue; } catch {} }
-    if (k === 'filters' && v && typeof v === 'object' && !Array.isArray(v)) { out[k] = { ...v, 3: st }; continue; }
+    if (k === 'filters' && typeof v === 'string') { try { const f = JSON.parse(v); f['0'] = st; out[k] = JSON.stringify(f); continue; } catch {} }
+    if (k === 'filters' && v && typeof v === 'object' && !Array.isArray(v)) { out[k] = { ...v, 0: st }; continue; }
     out[k] = withStatus(v, st);
   }
   return out;
 };
 const byId = new Map();
 for (const r of findRows(json) || []) byId.set(r.jobId, { ...r, _btStatus: null });
+console.log(`default view: ${byId.size} job(s)`);
 if (process.env.DEBUG) console.log('grid request filters:', (JSON.stringify(body).match(/"filters?\w*":.{0,400}/g) || ['(none)']).join('\n'));
 if (JSON.stringify(body).includes('"filters"')) {
   for (const [st, label] of Object.entries(STATUSES)) {
