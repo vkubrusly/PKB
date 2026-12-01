@@ -13,8 +13,10 @@ if (!existsSync(file)) { console.log(`load_bt_jobs: ${file} not found — nothin
 const jobs = (JSON.parse(readFileSync(file, 'utf8')).jobs || []).filter((j) => j.jobId);
 if (!jobs.length) { console.log('load_bt_jobs: no jobs in the file'); process.exit(0); }
 const num = (name) => (/^\s*(?:job\s*)?#?\s*(\d{4})\b/i.exec(String(name || '')) || [])[1] || null;
-const rows = jobs.map((j) => `(${Number(j.jobId)}, ${q(j.name || null)}, ${q(num(j.name))}, ${q(j.street || null)}, ${q(j.city || null)}, ${q(Array.isArray(j.parcel) ? j.parcel.join(' ') : j.parcel || null)}, ${q(j.status || j.jobStatus || null)}, now())`);
-await sql(`insert into ops.bt_jobs (bt_job_id, name, job_number, street, city, parcel, status, updated_at) values ${rows.join(',\n')}
-  on conflict (bt_job_id) do update set name = excluded.name, job_number = excluded.job_number, street = excluded.street, city = excluded.city,
-    parcel = excluded.parcel, status = coalesce(excluded.status, ops.bt_jobs.status), updated_at = now()`);
+const one = (v) => (Array.isArray(v) ? v.join(' ') : v) || null;
+const rows = jobs.map((j) => `(${Number(j.jobId)}, ${q(j.name || null)}, ${q(num(j.name))}, ${q(j.street || null)}, ${q(j.city || null)}, ${q(j.zip || null)}, ${q(one(j.parcel))}, ${q(one(j.county))}, ${q(one(j.model))}, ${q(one(j.permit))}, ${q(j.status || null)}, ${q(j.btStatus || null)}, now())`);
+await sql(`insert into ops.bt_jobs (bt_job_id, name, job_number, street, city, zip, parcel, county, model, permit, status, bt_status, updated_at) values ${rows.join(',\n')}
+  on conflict (bt_job_id) do update set name = excluded.name, job_number = excluded.job_number, street = excluded.street, city = excluded.city, zip = excluded.zip,
+    parcel = excluded.parcel, county = excluded.county, model = excluded.model, permit = excluded.permit, status = coalesce(excluded.status, ops.bt_jobs.status),
+    bt_status = coalesce(excluded.bt_status, ops.bt_jobs.bt_status), updated_at = now()`);
 console.log(`load_bt_jobs: ${jobs.length} jobs (${jobs.filter((j) => j.parcel).length} with parcel, ${jobs.filter((j) => num(j.name)).length} with job number)`);

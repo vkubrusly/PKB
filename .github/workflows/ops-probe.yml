@@ -36,7 +36,7 @@ jobs:
       - name: Run probe
         env:
           BT_COOKIES_FILE: ${{ github.workspace }}/bt_cookies.json
-          SUPABASE_ACCESS_TOKEN: ${{ (inputs.probe == 'bt-schedule-rule' || inputs.probe == 'bt-warranty-rule' || inputs.probe == 'bt-bills-rule' || inputs.probe == 'buildertrend-bill-delete') && secrets.SUPABASE_ACCESS_TOKEN || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ (inputs.probe == 'bt-schedule-rule' || inputs.probe == 'bt-warranty-rule' || inputs.probe == 'bt-bills-rule' || inputs.probe == 'buildertrend-bill-delete' || inputs.probe == 'buildertrend-job-fields') && secrets.SUPABASE_ACCESS_TOKEN || '' }}
           ORANGE_PORTAL_USER: ${{ secrets.ORANGE_PORTAL_USER }}
           ORANGE_PORTAL_PASS: ${{ secrets.ORANGE_PORTAL_PASS }}
           ORANGE_PORTAL_USER_2: ${{ secrets.ORANGE_PORTAL_USER_2 }}
@@ -91,6 +91,7 @@ jobs:
             node collectors/buildertrend/daily_log_check.mjs 46506095 "PRIME - CT - Florida - 9370 N Jourden Dr" 43923049 "0003 - OC - Sunny Farm - 13107 SW 70TH LN"
           elif [ "${{ inputs.probe }}" = buildertrend-job-fields ]; then
             DEBUG=1 node collectors/buildertrend/job_fields.mjs | head -20
+            node scripts/load_bt_jobs.mjs
             node -e "const d=require('./data/buildertrend/job_fields.json');const c={};for(const j of d.jobs)c[j.btStatus]=(c[j.btStatus]||0)+1;console.log('by status',c);console.log('no parcel:',d.jobs.filter(j=>!j.parcel).map(j=>j.name+' ['+j.btStatus+']').join(' | '))"
           elif [ "${{ inputs.probe }}" = buildertrend-jobs-find ]; then
             node collectors/buildertrend/jobs_find.mjs ${{ inputs.arg || 'Jourden Dandee Overlook Triana Medici Antioch Shorewood' }}
