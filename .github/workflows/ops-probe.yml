@@ -8,7 +8,7 @@ on:
       probe:
         description: 'Probe to run'
         type: choice
-        options: [fasttrack, fasttrack-collect, fasttrack-reports, lake, buildertrend, buildertrend-schedule, buildertrend-schedule-api, buildertrend-schedule-item, buildertrend-schedule-date-test, bt-schedule-rule, buildertrend-warranty, buildertrend-warranty-api, bt-warranty-rule, bt-bills-rule, buildertrend-bill-read, buildertrend-bill-delete, buildertrend-bills-list, buildertrend-bills-index, bt-jobs-history, buildertrend-lead-find, buildertrend-jobs-find, buildertrend-dailylog-check, buildertrend-bills, buildertrend-bill-form, buildertrend-bill-split, buildertrend-bill-api, buildertrend-bill-new, projectdox, bt-bill-create, buildertrend-page-calls, buildertrend-bill-open, buildertrend-job-fields]
+        options: [fasttrack, fasttrack-collect, fasttrack-reports, lake, buildertrend, buildertrend-schedule, buildertrend-schedule-api, buildertrend-schedule-item, buildertrend-schedule-date-test, bt-schedule-rule, buildertrend-warranty, buildertrend-warranty-api, bt-warranty-rule, bt-bills-rule, buildertrend-bill-read, buildertrend-bill-delete, buildertrend-bills-list, buildertrend-bills-index, bt-jobs-history, buildertrend-lead-find, buildertrend-jobs-find, buildertrend-dailylog-check, buildertrend-bills, buildertrend-bill-form, buildertrend-bill-split, buildertrend-bill-api, buildertrend-bill-new, projectdox, bt-bill-create, buildertrend-page-calls, buildertrend-bill-open, buildertrend-job-fields, bt-jobs-monitor]
         default: fasttrack
       arg:
         description: 'Optional argument (e.g. permit number)'
@@ -36,7 +36,10 @@ jobs:
       - name: Run probe
         env:
           BT_COOKIES_FILE: ${{ github.workspace }}/bt_cookies.json
-          SUPABASE_ACCESS_TOKEN: ${{ (inputs.probe == 'bt-schedule-rule' || inputs.probe == 'bt-warranty-rule' || inputs.probe == 'bt-bills-rule' || inputs.probe == 'buildertrend-bill-delete' || inputs.probe == 'buildertrend-job-fields') && secrets.SUPABASE_ACCESS_TOKEN || '' }}
+          SUPABASE_ACCESS_TOKEN: ${{ (inputs.probe == 'bt-schedule-rule' || inputs.probe == 'bt-warranty-rule' || inputs.probe == 'bt-bills-rule' || inputs.probe == 'buildertrend-bill-delete' || inputs.probe == 'buildertrend-job-fields' || inputs.probe == 'bt-jobs-monitor') && secrets.SUPABASE_ACCESS_TOKEN || '' }}
+          BOT_EMAIL: ${{ inputs.probe == 'bt-jobs-monitor' && (secrets.BOT_EMAIL || 'botpkbhomes@gmail.com') || '' }}
+          BOT_EMAIL_PASSWORD: ${{ inputs.probe == 'bt-jobs-monitor' && secrets.BOT_EMAIL_PASSWORD || '' }}
+          OPS_SEND_ENABLED: ${{ vars.OPS_SEND_ENABLED || 'false' }}
           ORANGE_PORTAL_USER: ${{ secrets.ORANGE_PORTAL_USER }}
           ORANGE_PORTAL_PASS: ${{ secrets.ORANGE_PORTAL_PASS }}
           ORANGE_PORTAL_USER_2: ${{ secrets.ORANGE_PORTAL_USER_2 }}
@@ -89,6 +92,9 @@ jobs:
             node collectors/buildertrend/bills_probe.mjs ${{ inputs.arg }}
           elif [ "${{ inputs.probe }}" = buildertrend-dailylog-check ]; then
             node collectors/buildertrend/daily_log_check.mjs 46506095 "PRIME - CT - Florida - 9370 N Jourden Dr" 43923049 "0003 - OC - Sunny Farm - 13107 SW 70TH LN"
+          elif [ "${{ inputs.probe }}" = bt-jobs-monitor ]; then
+            # rules/bt_jobs_monitor.mjs — Buildertrend jobs → houses, permits by address, parcel request e-mail
+            node rules/bt_jobs_monitor.mjs ${{ inputs.arg }}
           elif [ "${{ inputs.probe }}" = buildertrend-job-fields ]; then
             DEBUG=1 node collectors/buildertrend/job_fields.mjs | head -20
             node scripts/load_bt_jobs.mjs

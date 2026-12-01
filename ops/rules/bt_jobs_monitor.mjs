@@ -69,6 +69,7 @@ const marionSearch = async (term) => {
   if (!page) { const { chromium } = await import('playwright'); browser = await chromium.launch(); page = await browser.newPage(); }
   let res = null;
   const h = async (r) => { if (r.url().includes('/api/energov/search/search')) res = await r.json().catch(() => null); };
+  await page.goto('about:blank');   // the portal is a single-page app: a new hash alone does not search again
   page.on('response', h);
   await page.goto(`https://selfservice.marionfl.org/energov_prod/selfservice/#/search?m=1&fm=1&ps=10&pn=1&em=true&st=${encodeURIComponent(term)}`, { waitUntil: 'networkidle', timeout: 120000 }).catch(() => {});
   for (let i = 0; i < 20 && !res; i++) await page.waitForTimeout(1000);
