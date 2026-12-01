@@ -13,6 +13,8 @@
 // =============================================================================
 import { sql, q, DRY, orgId, usDate } from './lib.mjs';
 import { sendEmail } from '../notify/email.mjs';
+import { makeFinder, portalsFor } from './permit_find.mjs';
+import { listPermits } from '../collectors/permit_lists.mjs';
 
 const NO_SEARCH = process.argv.includes('--no-search');
 const NO_MAIL = process.argv.includes('--no-mail');
@@ -45,57 +47,52 @@ for (const b of bt) {
     on conflict (org_id, job_number) do nothing`);
 }
 
-// ---- 2. Houses without a building permit ---------------------------------------------------------------------------
-const portalOf = (j) => {
-  const city = String(j.address || '').toLowerCase();
-  if (/winter park/.test(city)) return 'energov:winterpark';
-  if (/north port/.test(city)) return 'accela:northport';
-  return { Marion: 'energov:marion', Citrus: 'accela:citrus', Charlotte: 'accela:charlotte', Orange: /orlando/.test(city) ? null : 'fasttrack:orange' }[j.county] || null;
-};
-const open = await sql(`select j.id, j.job_number, j.address, j.county, j.bt_job_id, b.permit bt_permit, b.street
+// ---- 2. Houses without a building permit: searched every day in their portal ---------------------------------------
+// Buildertrend's Permit field first; else the portal (permit_find.mjs: parcel where the portal searches by parcel,
+// otherwise the address, and the permits PKB's own Fast Track / ProjectDox logins list). Every search is kept in
+// ops.permit_searches, so a house without a permit yet shows when it was last looked for and what was found.
+const open = await sql(`select j.id, j.job_number, j.address, j.county, coalesce(j.parcel, b.parcel) parcel, j.bt_job_id, b.permit bt_permit
   from ops.jobs j left join ops.bt_jobs b on b.bt_job_id = j.bt_job_id
   where j.org_id = ${q(org)} and j.status not in ('completed', 'cancelled')
     and not exists (select 1 from ops.permit_cases c where c.job_id = j.id and c.kind = 'building' and c.number is not null)
   order by j.job_number`);
-const link = async (j, portal, number, how, applied = null) => {
-  console.log(`LINK ${j.job_number}: ${number} (${portal}) — ${how}`);
-  if (!DRY) await sql(`insert into ops.permit_cases (org_id, job_id, kind, portal, number, applied_at, tracked_by, ops_status)
-    values (${q(org)}, ${q(j.id)}, 'building', ${q(portal)}, ${q(number)}, ${applied ? q(applied) : 'null'}, 'pkb', 'in_review')
-    on conflict (org_id, portal, number) where number is not null do nothing`);
-};
-const report = { linked: [], none: [], manual: [] };
-let browser = null, page = null;
-const marionSearch = async (term) => {
-  if (!page) { const { chromium } = await import('playwright'); browser = await chromium.launch(); page = await browser.newPage(); }
-  let res = null;
-  const h = async (r) => { if (r.url().includes('/api/energov/search/search')) res = await r.json().catch(() => null); };
-  await page.goto('about:blank');   // the portal is a single-page app: a new hash alone does not search again
-  page.on('response', h);
-  await page.goto(`https://selfservice.marionfl.org/energov_prod/selfservice/#/search?m=1&fm=1&ps=10&pn=1&em=true&st=${encodeURIComponent(term)}`, { waitUntil: 'networkidle', timeout: 120000 }).catch(() => {});
-  for (let i = 0; i < 20 && !res; i++) await page.waitForTimeout(1000);
-  page.off('response', h);
-  return res?.Result?.EntityResults || [];
-};
+const report = { linked: [], none: [] };
+const lists = NO_SEARCH || !open.length ? [] : await listPermits([], { quiet: true }).catch((e) => { console.log(`permit lists: ${e.message}`); return []; });
+const finder = await makeFinder({ lists });
+const keep = async (j, found, note) => { if (!DRY) await sql(`insert into ops.permit_searches (job_id, searched_at, found_number, note) values (${q(j.id)}, now(), ${q(found)}, ${q(note)})
+  on conflict (job_id) do update set searched_at = now(), found_number = excluded.found_number, note = excluded.note`); };
 for (const j of open) {
-  const portal = portalOf(j);
-  const btPermit = String(j.bt_permit || '').trim();
-  if (btPermit && portal) { await link(j, portal, btPermit.toUpperCase(), 'Permit field in Buildertrend'); report.linked.push(`${j.job_number} ${btPermit}`); continue; }
-  const street = String(j.address || '').split(',')[0].trim();
-  const m = /^(\d+)\s+(.+)$/.exec(street);
-  if (portal === 'energov:marion' && m && !NO_SEARCH) {
-    const words = m[2].toUpperCase().split(/\s+/);
-    const term = `${m[1]} ${words.slice(0, /^(N|S|E|W|NE|NW|SE|SW)$/.test(words[0]) ? 2 : 1).join(' ')}`;
-    const hits = (await marionSearch(term)).filter((e) => /^BLDR/i.test(e.CaseNumber || '') && /new construction/i.test(e.CaseType || '')
-      && String(e.AddressDisplay || '').toUpperCase().startsWith(`${m[1]} `));
-    if (hits.length === 1) { await link(j, portal, hits[0].CaseNumber, `Marion portal, address "${term}"`, hits[0].ApplyDate?.slice(0, 10)); report.linked.push(`${j.job_number} ${hits[0].CaseNumber}`); }
-    else if (hits.length > 1) { console.log(`${j.job_number}: ${hits.length} permits at ${term} (${hits.map((h) => h.CaseNumber).join(', ')}) — not linked`); report.manual.push(`${j.job_number} (${hits.map((h) => h.CaseNumber).join(', ')})`); }
-    else { console.log(`${j.job_number}: no permit in the Marion portal for ${term} yet`); report.none.push(j.job_number); }
-    continue;
+  const btPermit = String(j.bt_permit || '').trim().toUpperCase();
+  const portals = portalsFor(j);
+  let r;
+  if (btPermit && portals.length) r = { number: btPermit, portal: portals[0], note: 'campo Permit do Buildertrend' };
+  else if (NO_SEARCH) continue;
+  else r = await finder.find(j);
+  if (r.number) {
+    const taken = await sql(`select j.job_number from ops.permit_cases c join ops.jobs j on j.id = c.job_id where c.org_id = ${q(org)} and c.portal = ${q(r.portal)} and c.number = ${q(r.number)} and c.job_id <> ${q(j.id)}`);
+    if (taken.length) { console.log(`${j.job_number}: ${r.number} already belongs to house ${taken[0].job_number} — not linked`); await keep(j, null, `${r.number} já está na casa ${taken[0].job_number} (casa duplicada?)`); report.none.push(`${j.job_number} (duplicada de ${taken[0].job_number})`); continue; }
+    console.log(`LINK ${j.job_number}: ${r.number} (${r.portal}) — ${r.note}`);
+    if (!DRY) await sql(`insert into ops.permit_cases (org_id, job_id, kind, portal, number, applied_at, tracked_by, ops_status)
+      values (${q(org)}, ${q(j.id)}, 'building', ${q(r.portal)}, ${q(r.number)}, ${r.applied ? q(r.applied) : 'null'}, 'pkb', 'in_review')
+      on conflict (org_id, portal, number) where number is not null do nothing`);
+    await keep(j, r.number, r.note);
+    report.linked.push(`${j.job_number} ${r.number}`);
+  } else {
+    console.log(`${j.job_number}: no permit yet — ${r.note}`);
+    await keep(j, null, r.note);
+    report.none.push(j.job_number);
   }
-  console.log(`${j.job_number}: no permit number and ${portal ? `no address search for ${portal}` : `no portal known for ${j.county || 'unknown county'}`} (${j.address})`);
-  report.manual.push(`${j.job_number} (${j.county || '?'})`);
 }
-if (browser) await browser.close();
+await finder.close();
+
+// ProjectDox (City of Orlando) has no permit collector: its status comes from the project list PKB's login sees.
+for (const l of lists.filter((x) => x.portal === 'projectdox:orlando')) {
+  const number = l.number || (/\bBLD\d{4}-\d+/.exec(l.text) || [])[0];
+  const st = (/(In Review|Issued|Approved|Corrections? Required|Resubmittal Required|On Hold|Closed|Finaled?)/i.exec(l.text) || [])[1];
+  if (!number || !st || DRY) continue;
+  const ops = /issued|approved/i.test(st) ? 'issued' : /correction|resubmit/i.test(st) ? 'corrections' : /final|closed/i.test(st) ? 'finaled' : 'in_review';
+  await sql(`update ops.permit_cases set portal_status = ${q(st)}, ops_status = ${q(ops)}, last_collected_at = now() where portal = 'projectdox:orlando' and number = ${q(number)}`);
+}
 
 // ---- 3. Jobs without the parcel ID → ask Guilherme -----------------------------------------------------------------
 const reqs = await sql(`select * from ops.bt_parcel_requests`);
@@ -122,6 +119,5 @@ PKB Ops`;
       on conflict (bt_job_id) do update set last_sent_at = now(), resolved_at = null, job_name = excluded.job_name`);
   }
 }
-console.log(`bt_jobs_monitor: ${bt.length} Buildertrend jobs · ${added} added · permits linked ${report.linked.length} · no permit yet ${report.none.length} · to check ${report.manual.length} · without parcel ${noParcel.length}${DRY ? ' · DRY RUN' : ''}`);
-if (report.none.length) console.log(`  no permit in the portal yet: ${report.none.join(', ')}`);
-if (report.manual.length) console.log(`  no automatic search: ${report.manual.join(', ')}`);
+console.log(`bt_jobs_monitor: ${bt.length} Buildertrend jobs · ${added} added · permits linked ${report.linked.length} · searched, no permit yet ${report.none.length} · without parcel ${noParcel.length}${DRY ? ' · DRY RUN' : ''}`);
+if (report.none.length) console.log(`  no permit yet: ${report.none.join(', ')}`);

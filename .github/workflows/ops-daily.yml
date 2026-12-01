@@ -178,6 +178,14 @@ jobs:
           BOT_EMAIL: ${{ secrets.BOT_EMAIL || 'botpkbhomes@gmail.com' }}
           BOT_EMAIL_PASSWORD: ${{ secrets.BOT_EMAIL_PASSWORD }}
           OPS_SEND_ENABLED: ${{ vars.OPS_SEND_ENABLED || 'false' }}
+          ORANGE_PORTAL_USER: ${{ secrets.ORANGE_PORTAL_USER }}
+          ORANGE_PORTAL_PASS: ${{ secrets.ORANGE_PORTAL_PASS }}
+          ORANGE_PORTAL_USER_2: ${{ secrets.ORANGE_PORTAL_USER_2 }}
+          ORANGE_PORTAL_PASS_2: ${{ secrets.ORANGE_PORTAL_PASS_2 }}
+          ORLANDO_PROJECTDOX_USER: ${{ secrets.ORLANDO_PROJECTDOX_USER }}
+          ORLANDO_PROJECTDOX_PASS: ${{ secrets.ORLANDO_PROJECTDOX_PASS }}
+          ORLANDO_PROJECTDOX_USER_2: ${{ secrets.ORLANDO_PROJECTDOX_USER_2 }}
+          ORLANDO_PROJECTDOX_PASS_2: ${{ secrets.ORLANDO_PROJECTDOX_PASS_2 }}
         run: node rules/bt_jobs_monitor.mjs
 
       # Buildertrend "Permit number" for jobs whose permit PKB Ops knows but Buildertrend does not
