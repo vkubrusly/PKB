@@ -170,6 +170,16 @@ jobs:
           node rules/county_address.mjs || echo "::warning::county_address failed"   # TBD addresses ← county parcel address
           node scripts/load_bt_jobs.mjs || echo "::warning::load_bt_jobs failed"   # Buildertrend jobs (parcel, street) for vendor invoices
 
+      # Every Buildertrend job (Presale, Open, Warranty) is a monitored house; its permit is linked from Buildertrend's
+      # Permit field or found in the county portal by address; a job without the parcel ID → e-mail to Guilherme.
+      - name: Buildertrend jobs monitored
+        continue-on-error: true
+        env:
+          BOT_EMAIL: ${{ secrets.BOT_EMAIL || 'botpkbhomes@gmail.com' }}
+          BOT_EMAIL_PASSWORD: ${{ secrets.BOT_EMAIL_PASSWORD }}
+          OPS_SEND_ENABLED: ${{ vars.OPS_SEND_ENABLED || 'false' }}
+        run: node rules/bt_jobs_monitor.mjs
+
       # Buildertrend "Permit number" for jobs whose permit PKB Ops knows but Buildertrend does not
       # (never overwrites a typed number). Writes to Buildertrend: only when OPS_BT_POST is 'true'.
       - name: Buildertrend permit numbers
