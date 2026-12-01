@@ -7,13 +7,12 @@
 //   node collectors/permit_lists.mjs [fasttrack] [projectdox]
 import { chromium } from 'playwright';
 
-const want = process.argv.slice(2);
-const on = (n) => !want.length || want.includes(n);
 const secrets = Object.entries(process.env).filter(([k]) => /PORTAL_(USER|PASS)|PROJECTDOX_(USER|PASS)/.test(k)).map(([, v]) => v).filter(Boolean);
 const clean = (s) => secrets.reduce((t, x) => t.replaceAll(x, '<redacted>'), String(s)).replace(/\s+/g, ' ').trim();
-export const out = [];
-const emit = (o) => { out.push(o); console.log(JSON.stringify({ ...o, text: clean(o.text) })); };
-
+export async function listPermits(want = [], { quiet = false } = {}) {
+const on = (n) => !want.length || want.includes(n);
+const out = [];
+const emit = (o) => { o = { ...o, text: clean(o.text) }; out.push(o); if (!quiet) console.log(JSON.stringify(o)); };
 const browser = await chromium.launch();
 if (on('fasttrack')) {
   const B = 'https://fasttrack.ocfl.net/OnlineServices';
@@ -53,3 +52,7 @@ if (on('projectdox')) {
   }
 }
 await browser.close();
+return out;
+}
+
+if (process.argv[1]?.endsWith('permit_lists.mjs')) await listPermits(process.argv.slice(2));
