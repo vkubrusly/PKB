@@ -26,6 +26,10 @@ if (/^db:/.test(rawSpec)) {
   specs = keys.flatMap((k) => rows.find((r) => r.dedupe_key === `recon.bill_specs:${k}`).payload.specs);
 } else specs = [].concat(JSON.parse(/^\s*[[{]/.test(rawSpec) ? rawSpec : Buffer.from(rawSpec, 'base64').toString('utf8')));
 const SAVE = process.argv.includes('--save'), PAY = process.argv.includes('--pay');
+// --pay-existing: an already-created bill with nothing paid gets its payment recorded (retry of a failed payment).
+// --only <billNo>: run just that bill of the batch.
+const PAY_EXISTING = process.argv.includes('--pay-existing');
+const ONLY = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null;
 const { browser, page, loggedIn } = await openBuildertrend();
 if (!loggedIn) { console.error('session expired'); await browser.close(); process.exit(1); }
 const log = (...a) => console.log(...a);
@@ -131,10 +135,16 @@ async function pay(jobId, billId) {
 }
 
 const results = [];
-for (const spec of specs) {
+for (const spec of specs.filter((x) => !ONLY || x.billNo === ONLY)) {
   const tag = `${spec.billNo} · ${spec.payTo} · $${total(spec).toFixed(2)}`;
   try {
     const existing = await findBill(spec.jobId, spec.billNo);
+    if (existing && PAY_EXISTING && SAVE && !Number(existing.amountPaid?.value ?? existing.amountPaid)) {
+      await pay(spec.jobId, existing.id);
+      const after = await findBill(spec.jobId, spec.billNo);
+      results.push(`OK paid existing id ${existing.id} ${tag} · paid ${after?.amountPaid?.value ?? after?.amountPaid} on ${String(after?.datePaid).slice(0, 10)}`);
+      continue;
+    }
     if (existing) { results.push(`SKIP already exists (id ${existing.id}) ${tag}`); continue; }
     await createOne(spec);
     if (!SAVE) { results.push(`DRY filled, not saved ${tag}`); continue; }
