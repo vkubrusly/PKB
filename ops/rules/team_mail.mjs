@@ -43,7 +43,33 @@ for (const m of mails) {
   const a = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
   if (!r.ok || a.error) { console.error(`team_mail ${m.subject}: ${a.error || r.status}`); continue; }
   const subject = /^re:/i.test(m.subject || '') ? m.subject : `Re: ${m.subject || ''}`;
-  const text = `${a.reply}\n\n— PKB Ops (resposta automática)`;
+  // Ordered actions (Victor, 12/07/26: "que ele funcione tipo a função do Ask"): a partner / PM / admin's e-mail is
+  // the confirmation — the action is recorded in ops.ask_actions and run by ops.ask_execute, like Confirm in the
+  // portal. An e-mail to someone outside PKB waits for a Confirm in the portal.
+  const done = [];
+  const sender = String(m.from_addr || '').toLowerCase();
+  const role = (await sql(`select role from ops.portal_users where lower(email) = ${q(sender)}`))[0]?.role;
+  // Run once per e-mail, even if the reply fails to send and the e-mail is answered again later.
+  const actions = m.parsed?.actions_done_at ? [] : (a.actions || []);
+  for (const x of actions) {
+    const jn = x.job_number && /^\d{1,4}$/.test(x.job_number) ? x.job_number.padStart(4, '0') : x.job_number;
+    const input = Object.fromEntries(Object.entries({ ...x, job_number: jn, action: undefined }).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length)));
+    const what = `${x.action}${jn ? ` ${jn}` : ''}`;
+    if (!['admin', 'partner', 'pm'].includes(role)) { done.push(`✗ ${what}: só sócios, PMs e admins podem pedir ações por e-mail — passei para o Victor.`); a.needs_victor = true; continue; }
+    if (DRY) { done.push(`[dry run] ${what} ${JSON.stringify(input)}`); continue; }
+    try {
+      const [row] = await sql(`insert into ops.ask_actions (org_id, proposed_by, action, input, summary, status)
+        values (${q(org)}, ${q(sender)}, ${q(x.action)}, ${q(JSON.stringify(input))}::jsonb, ${q(`e-mail: ${(m.subject || '').slice(0, 120)}`)}, 'proposed') returning id`);
+      const external = x.action === 'email' && [...(x.to || []), ...(x.cc || [])].some((e) => !/@pkbhomes\.com$/i.test(e));
+      if (external) { done.push(`• ${what}: e-mail para fora da PKB — aguardando confirmação no portal (Ask).`); continue; }
+      const [res] = await sql(`select ops.ask_execute(${row.id}, ${q(sender)}) r`);
+      done.push(`✓ ${what}: ${res.r?.result || 'feito'}`);
+    } catch (e) { done.push(`✗ ${what}: ${e.message.slice(0, 200)}`); a.needs_victor = true; }
+  }
+  if (actions.length && !DRY) await sql(`update ops.inbound_emails set parsed = parsed || ${q(JSON.stringify({ actions_done_at: new Date().toISOString(), actions_done: done }))}::jsonb where id = ${q(m.id)}`);
+  if (m.parsed?.actions_done) done.push(...m.parsed.actions_done);
+  const text = `${a.reply}${done.length ? `\n\n${done.join('\n')}` : ''}\n\n— PKB Ops (resposta automática)`;
+  if (done.length) console.log(done.join('\n'));
   console.log(`${DRY ? '[dry run] ' : ''}REPLY to ${m.from_addr} · ${a.summary}${a.needs_victor ? ' · needs Victor' : ''}\n${a.reply}`);
   if (DRY) continue;
   let res;
