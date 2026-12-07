@@ -111,6 +111,19 @@ Deno.serve(async (req) => {
       }
       return resp;
     };
+    if (body.mode === 'repeats') {
+      // County review comments: which items of the newest round ask again for something an earlier round of the
+      // same house already asked (Victor, 12/07/26).
+      const resp = await ask({
+        model: MODEL, max_tokens: 4000,
+        system: `You compare county plan-review comments for one house. CURRENT are the items of the newest review round; PRIOR are items of earlier rounds (same house, any of its permits). Return the CURRENT items that ask again for the same thing a PRIOR item already asked (the same correction / missing document / detail, even if worded differently). Not a repeat: a new issue, a different detail, or a general boilerplate line alone ("see attached", "resubmit"). Only what the texts show; never guess. For each repeat: current (CURRENT index), prior (PRIOR index of the earliest round that asked it), what (one short line in Brazilian Portuguese naming the repeated demand).`,
+        messages: [{ role: 'user', content: `CURRENT:\n${JSON.stringify(body.current || [])}\n\nPRIOR:\n${JSON.stringify(body.prior || []).slice(0, 120000)}` }],
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema: { type: 'object', additionalProperties: false, required: ['repeats'], properties: { repeats: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['current', 'prior', 'what'], properties: { current: { type: 'integer' }, prior: { type: 'integer' }, what: { type: 'string' } } } } } } } },
+      });
+      if (resp.stop_reason === 'refusal') return json({ error: 'the model declined' }, 422);
+      try { return json({ ...JSON.parse((resp.content || []).find((b: Any) => b.type === 'text')?.text || ''), model: resp.model }); }
+      catch { return json({ error: 'no JSON in the answer' }, 502); }
+    }
     if (body.mode === 'reply') {
       const resp = await ask({
         model: MODEL, max_tokens: 4000, system: REPLY_INSTRUCTIONS,

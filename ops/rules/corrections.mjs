@@ -16,7 +16,8 @@
 //   node rules/corrections.mjs [--dry-run]
 // =============================================================================
 import { readFileSync } from 'node:fs';
-import { sql } from '../scripts/sb.mjs';
+import { sql, serviceKey } from '../scripts/sb.mjs';
+const REF = process.env.SUPABASE_PROJECT_REF || 'fvjknahpmihueyeasgbx';
 import { sendEmail } from '../notify/email.mjs';
 
 const DRY = process.argv.includes('--dry-run');
@@ -46,6 +47,27 @@ const cases = await sql(`select c.id, c.number, c.portal, c.tracked_by, j.id as 
   from ops.permit_cases c join ops.jobs j on j.id = c.job_id
   where j.org_id = ${q(orgId)} and c.kind = 'building' and c.ops_status = 'corrections'`);
 
+// Items of this round that ask again for what an earlier round of the same house asked (Victor, 12/07/26: "toda vez
+// que vier as mesmas demandas de reviews anteriores na mesma casa, mande um e-mail questionando por que não foi
+// resolvido no review anterior; e no e-mail das revisões deixe claro os itens repetidos"). Read by ops-invoice
+// (mode repeats) once per round; kept in the R1 event so the follow-ups show them too.
+async function findRepeats(c, items) {
+  const prior = await sql(`select r.round, r.department, r.completed_at, r.comments, pc.number from ops.review_items r join ops.permit_cases pc on pc.id = r.permit_case_id
+    where pc.job_id = ${q(c.job_id)} and r.failed and (r.permit_case_id <> ${q(c.id)} or r.round < ${c.round}) and coalesce(r.comments, '') <> '' order by r.completed_at`);
+  if (!prior.length) return [];
+  const key = await serviceKey();
+  const r = await fetch(`https://${REF}.supabase.co/functions/v1/ops-invoice`, {
+    method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${key}`, apikey: key },
+    body: JSON.stringify({ mode: 'repeats', current: items.map((i, n) => ({ index: n, department: i.department, comments: clean(i.comments).slice(0, 4000) })),
+      prior: prior.map((p, n) => ({ index: n, round: p.round, permit: p.number, date: p.completed_at, department: p.department, comments: clean(p.comments).slice(0, 3000) })) }),
+  });
+  const a = await r.json().catch(() => ({}));
+  if (!r.ok || a.error) { console.error(`repeats ${c.job_number}: ${a.error || r.status}`); return null; }
+  return (a.repeats || []).filter((x) => items[x.current] && prior[x.prior]).map((x) => ({ current: x.current, what: x.what, round: prior[x.prior].round, permit: prior[x.prior].number,
+    date: prior[x.prior].completed_at, department: prior[x.prior].department, before: clean(prior[x.prior].comments).slice(0, 600) }));
+}
+const repeatMark = (rep, n) => rep.filter((x) => x.current === n).map((x) => `   ⚠ REPETIDO — já pedido na rodada ${x.round}${x.permit !== undefined ? ` (permit ${x.permit})` : ''} em ${usDate(x.date)}: ${x.what}`).join('\n');
+
 const today = new Date();
 for (const c of cases) {
   const items = await sql(`select department, status, reviewer, completed_at, comments from ops.review_items
@@ -59,8 +81,11 @@ for (const c of cases) {
   const sentReq = (await sql(`select occurred_at, payload from ops.events where org_id = ${q(orgId)} and dedupe_key = ${q(keyReq)}`))[0];
   const followups = await sql(`select occurred_at from ops.events where org_id = ${q(orgId)} and dedupe_key like ${q(`r2.followup:${c.id}:${c.round}:%`)} order by occurred_at`);
 
-  const list = items.map((i, n) => `${n + 1}. ${i.department}${i.reviewer ? ` (${i.reviewer})` : ''} — ${i.status} em ${usDate(i.completed_at)}
-${clean(i.comments) ? clean(i.comments).split('\n').map((l) => '   ' + l).join('\n') : '   (sem comentário no portal: ver os documentos de revisão do condado)'}`).join('\n\n');
+  // Repeated items: read once for the round (R1), then taken from the R1 event.
+  let rep = sentReq?.payload?.repeats || [];
+  const listOf = () => items.map((i, n) => `${n + 1}. ${i.department}${i.reviewer ? ` (${i.reviewer})` : ''} — ${i.status} em ${usDate(i.completed_at)}
+${clean(i.comments) ? clean(i.comments).split('\n').map((l) => '   ' + l).join('\n') : '   (sem comentário no portal: ver os documentos de revisão do condado)'}${repeatMark(rep, n) ? `\n${repeatMark(rep, n)}` : ''}`).join('\n\n');
+  const repHeadOf = () => rep.length ? `\nATENÇÃO: ${rep.length} ${rep.length === 1 ? 'item repete' : 'itens repetem'} pedido(s) de rodada(s) anterior(es) desta casa (marcados com ⚠ REPETIDO abaixo).\n` : '';
 
   let kind, subject, text, cc = [...t.cc];
   if (!sentReq) {
@@ -72,11 +97,13 @@ ${clean(i.comments) ? clean(i.comments).split('\n').map((l) => '   ' + l).join('
       continue;
     }
     kind = 'R1';
+    rep = (await findRepeats(c, items)) || [];
+    const list = listOf(), repHead = repHeadOf();
     subject = `Correções do condado — ${c.job_number} · ${street} · Permit ${c.number} (rodada ${c.round})`;
     text = `${t.hello}
 ${t.note || ''}
 O condado devolveu o permit ${c.number} (obra ${c.job_number} — ${c.address}) pedindo correções em ${items.length} ${items.length === 1 ? 'item' : 'itens'}:
-
+${repHead}
 ${list}
 
 Prazo para reenviar: ${usDate(deadline)} (${PER_ITEM} dias úteis por item).
@@ -98,7 +125,7 @@ ${t.note || ''}
 O prazo de reenvio das correções do permit ${c.number} (obra ${c.job_number} — ${c.address}) venceu em ${usDate(deadline)} e ainda não vemos o reenvio no portal do condado.
 
 Itens pendentes:
-${items.map((i, k) => `${k + 1}. ${i.department} — ${i.status} em ${usDate(i.completed_at)}`).join('\n')}
+${items.map((i, k) => `${k + 1}. ${i.department} — ${i.status} em ${usDate(i.completed_at)}${repeatMark(rep, k) ? `\n${repeatMark(rep, k)}` : ''}`).join('\n')}
 
 Qual a previsão de reenvio?
 
@@ -114,10 +141,33 @@ PKB Homes — ${contacts.internal.permits_owner.name}
   if (status === 'failed') continue;
   const key = kind === 'R1' ? keyReq : `r2.followup:${c.id}:${c.round}:${followups.length + 1}`;
   const ev = await sql(`insert into ops.events (org_id, job_id, permit_case_id, kind, source, occurred_at, payload, dedupe_key, processed_at)
-    values (${q(orgId)}, ${q(c.job_id)}, ${q(c.id)}, ${q(kind === 'R1' ? 'corrections.requested' : 'corrections.followup')}, 'rule', now(), ${q(JSON.stringify({ round: c.round, items: items.length, deadline }))}::jsonb, ${q(key)}, now())
+    values (${q(orgId)}, ${q(c.job_id)}, ${q(c.id)}, ${q(kind === 'R1' ? 'corrections.requested' : 'corrections.followup')}, 'rule', now(), ${q(JSON.stringify({ round: c.round, items: items.length, repeats: rep, deadline }))}::jsonb, ${q(key)}, now())
     on conflict (org_id, dedupe_key) do nothing returning id`);
   await sql(`update ops.permit_cases set ball_with = ${q(t.key === 'sovereign' ? 'sovereign' : 'pkb')} where id = ${q(c.id)};
     insert into ops.outbound_messages (org_id, job_id, channel, rule, to_addresses, cc_addresses, subject, body, status, external_id, in_reply_to_event, sent_at)
     values (${q(orgId)}, ${q(c.job_id)}, 'email', ${q(kind)}, ${qa(t.to)}, ${qa(res.cc || [...cc, t.external ? process.env.OPS_ALWAYS_CC : null].filter(Boolean))}, ${q(subject)}, ${q(text)}, ${q(status)}, ${q(res.id || null)}, ${ev[0]?.id ?? 'null'}, now())`);
+  // Repeated items → a separate e-mail asking why they were not solved in the earlier round (Victor in Cc).
+  if (kind === 'R1' && rep.length) {
+    const qSubject = `Itens repetidos nas correções — ${c.job_number} · ${street} · Permit ${c.number} (rodada ${c.round})`;
+    const qText = `${t.hello}
+${t.note || ''}
+Na rodada ${c.round} do permit ${c.number} (obra ${c.job_number} — ${c.address}) o condado pediu de novo ${rep.length === 1 ? 'um item que já tinha sido pedido' : `${rep.length} itens que já tinham sido pedidos`} em revisão anterior desta casa:
+
+${rep.map((x, n) => `${n + 1}. ${items[x.current].department} — ${x.what}
+   Já pedido na rodada ${x.round} (permit ${x.permit}, ${x.department}) em ${usDate(x.date)}:
+${x.before.split('\n').map((l) => '     ' + l).join('\n')}`).join('\n\n')}
+
+Por que ${rep.length === 1 ? 'este item não foi resolvido' : 'estes itens não foram resolvidos'} no reenvio anterior? Por favor, expliquem o que aconteceu e o que será feito para que não volte a se repetir.
+
+Atenciosamente,
+PKB Homes — ${contacts.internal.permits_owner.name}
+(e-mail automático do PKB Ops)`;
+    let qr = { dryRun: true };
+    try { qr = await sendEmail({ to: t.to, cc: [...new Set([...t.cc, director])], subject: qSubject, text: qText, alwaysCc: t.external }); } catch (e) { qr = { error: e.message }; }
+    const qs = qr.error ? 'failed' : qr.dryRun ? 'draft' : 'sent';
+    console.log(`${qs.toUpperCase()} R1-REPEAT ${c.job_number} ${c.number}: ${rep.length} repeated item(s)`);
+    await sql(`insert into ops.outbound_messages (org_id, job_id, channel, rule, to_addresses, cc_addresses, subject, body, status, external_id, sent_at)
+      values (${q(orgId)}, ${q(c.job_id)}, 'email', 'R1-REPEAT', ${qa(t.to)}, ${qa(qr.cc || [director])}, ${q(qSubject)}, ${q(qText)}, ${q(qs)}, ${q(qr.id || null)}, ${qs === 'sent' ? 'now()' : 'null'})`);
+  }
 }
 console.log(`corrections: ${cases.length} permit(s) waiting for resubmission${DRY ? ' · DRY RUN' : ''}`);
