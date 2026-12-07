@@ -5,7 +5,7 @@
 //   → { is_invoice, vendor, invoice_number, invoice_date, due_date, total, sites[], invoice_fees[], notes }
 //   POST { mode: 'answer', answer_text, invoice: {vendor, invoice_number, total, issues[], lines[]}, jobs: [{job_number, address}] }
 //   → { decision, assignments[], exclude[], no_job[], cost_code, lessons[], summary }   (Camila's / Victor's e-mail answer, read)
-//   POST { mode: 'reply', from, from_name, subject, text, context, as_of } → { reply, needs_victor, summary }   (a team e-mail, answered)
+//   POST { mode: 'reply', from, from_name, subject, text, context, as_of } → { reply, needs_victor, summary, actions[] }   (a team e-mail, answered; ordered actions)
 import Anthropic from 'npm:@anthropic-ai/sdk@0.68.0';
 import { cors, json } from '../_shared/cors.ts';
 
@@ -66,14 +66,31 @@ const ANSWER_SCHEMA = {
 
 const REPLY_INSTRUCTIONS = `You are PKB Ops, the operations assistant of PKB Homes (a Florida home builder). The bot mailbox is a conversation channel with the PKB team: you are answering an e-mail a team member (@pkbhomes.com) wrote to it; earlier messages of the thread may be quoted below theirs. Write the reply in Brazilian Portuguese, short and direct, like a helpful colleague: no greeting line beyond the person's first name, no sign-off (the system adds one).
 Answer ONLY from the DATA given (houses/jobs, vendor invoices and their bills, open questions). Never invent a number, a date, a job or an amount; if the data does not have the answer, say so plainly and say that Victor was copied.
-You cannot act in Buildertrend from this e-mail except through the invoice process (the invoice answers are handled elsewhere). If the person asks for an action (create/change/delete something, pay, send to someone), say you passed it to Victor (he is in copy) and set needs_victor true.
+ACTIONS (like the portal's Ask; Victor 12/07/26): when the e-mail ORDERS one of these, put it in actions and the system executes it right after — the e-mail is the confirmation. Find the job from the e-mail and the quoted thread below it (e.g. "dessa obra" = the house the quoted message is about); never guess a job.
+- daily_log: a Buildertrend Daily Log on the job (job_number, title ≤50 chars, notes = the log text in English, clear and factual, as the person asked). Posted on the next Buildertrend run (6 AM / 1 PM).
+- job_note: a note on the job in PKB Ops (job_number, note).
+- pause_job (job_number, reason one of owner_deferred_start, awaiting_1st_draw, awaiting_impact_fees, awaiting_warranty_deed, turtle, other; note) / resume_job (job_number).
+- set_contact: supervisor or pm of a job (job_number, role, name as in the PKB TEAM list).
+- set_office: who coordinates the permit (job_number, office sovereign or pkb).
+- email: an e-mail from the bot mailbox (to, cc, subject, text signed "— PKB Ops"). Only to @pkbhomes.com addresses run at once; any other recipient waits for a partner to confirm it in the portal (Ask).
+- change_request: a change to the PKB Ops system itself (text, complete).
+Any other action (Buildertrend bills, delete something, pay, schedule items, etc.): do not put it in actions; say you passed it to Victor (he is in copy) and set needs_victor true.
+When there are actions, the reply says in one or two lines what will be done (e.g. "Registrado no daily log da 0006 …: vai para o Buildertrend na próxima rodada."); the system appends the result of each action. needs_victor false unless something is left for him.
 Dates in MM/DD/YY. Money as $1,234.56.
 - reply: the e-mail body text.
 - needs_victor: true when it needs a person (an action, a decision, or the data does not answer).
 - summary: one short line in Portuguese of what was asked.`;
+const NS = { type: ['string', 'null'] };
 const REPLY_SCHEMA = {
-  type: 'object', additionalProperties: false, required: ['reply', 'needs_victor', 'summary'],
-  properties: { reply: { type: 'string' }, needs_victor: { type: 'boolean' }, summary: { type: 'string' } },
+  type: 'object', additionalProperties: false, required: ['reply', 'needs_victor', 'summary', 'actions'],
+  properties: {
+    reply: { type: 'string' }, needs_victor: { type: 'boolean' }, summary: { type: 'string' },
+    actions: { type: 'array', items: { type: 'object', additionalProperties: false,
+      required: ['action', 'job_number', 'title', 'notes', 'note', 'reason', 'role', 'name', 'office', 'text', 'to', 'cc', 'subject'],
+      properties: { action: { type: 'string', enum: ['daily_log', 'job_note', 'pause_job', 'resume_job', 'set_contact', 'set_office', 'email', 'change_request'] },
+        job_number: NS, title: NS, notes: NS, note: NS, reason: NS, role: NS, name: NS, office: NS, text: NS, subject: NS,
+        to: { type: 'array', items: { type: 'string' } }, cc: { type: 'array', items: { type: 'string' } } } } },
+  },
 };
 
 Deno.serve(async (req) => {
