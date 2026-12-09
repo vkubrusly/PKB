@@ -159,13 +159,8 @@ select id, ${q(num)}, ${b ? b.jobId : 'null'}, ${q(b?.jobName)}, ${q(r.Company =
 on conflict (org_id, job_number) do update set bt_job_id = coalesce(excluded.bt_job_id, ops.jobs.bt_job_id), bt_job_name = coalesce(excluded.bt_job_name, ops.jobs.bt_job_name), company = excluded.company, address = case when excluded.address !~ '^\\s*\\d' and ops.jobs.address ~ '^\\s*\\d' then ops.jobs.address else excluded.address end, parcel = excluded.parcel, county = excluded.county, model = excluded.model, owner_name = excluded.owner_name, contract_value = excluded.contract_value, signed_at = excluded.signed_at, first_draw_at = excluded.first_draw_at, second_draw_at = excluded.second_draw_at, status = excluded.status, turtle_state = excluded.turtle_state, note = excluded.note;`);
   // CO date ends monitoring for the job (see migration 0016).
   if (toDate(r.CO)) w(`update ops.jobs set co_at = ${qd(r.CO)} where org_id = (select id from _org) and job_number = ${q(num)};`);
-  // Supervisor and project managers from Buildertrend (who gets inspection alerts).
+  // Supervisor and PMs: scripts/sync_job_supervisors.mjs (Buildertrend Project Manager field, pedido #7, 12/08/26).
   const bf = b ? fieldsOf(b.jobId) : null;
-  if (bf) {
-    const people = [...(bf.supervisor ? [['supervisor', bf.supervisor]] : []), ...[].concat(bf.projectManagers || []).filter(Boolean).map(n => ['pm', n])];
-    w(`delete from ops.job_contacts where job_id = (select id from ops.jobs where org_id = (select id from _org) and job_number = ${q(num)}) and role in ('supervisor', 'pm');`);
-    for (const [role, name] of people) w(`insert into ops.job_contacts (org_id, job_id, role, name) select j.org_id, j.id, ${q(role)}, ${q(name)} from ops.jobs j join _org o on o.id = j.org_id where j.job_number = ${q(num)};`);
-  }
   // Building permit case from the spreadsheet (portal data overlays it below).
   const ov = PERMIT_OVERRIDES[r['#']];
   const number = ov?.number || (r['Permit N'] && r['Permit N'] !== '-' ? r['Permit N'] : null) || bf?.permit || null;
