@@ -83,8 +83,7 @@ Prazo para reenviar: ${usDate(deadline)} (${PER_ITEM} dias úteis por item).
 Por favor, confirmem o recebimento e a previsão de reenvio.
 
 Atenciosamente,
-PKB Homes — ${contacts.internal.permits_owner.name}
-(e-mail automático do PKB Ops)`;
+PKB Homes - OPS`;
   } else {
     if (today < deadline) continue;
     const last = followups.at(-1)?.occurred_at || deadline;
@@ -103,8 +102,7 @@ ${items.map((i, k) => `${k + 1}. ${i.department} — ${i.status} em ${usDate(i.c
 Qual a previsão de reenvio?
 
 Atenciosamente,
-PKB Homes — ${contacts.internal.permits_owner.name}
-(e-mail automático do PKB Ops)`;
+PKB Homes - OPS`;
   }
   let res = { dryRun: true };
   if (!DRY) { try { res = await sendEmail({ to: t.to, cc, subject, text, alwaysCc: t.external }); } catch (e) { res = { error: e.message }; } }
