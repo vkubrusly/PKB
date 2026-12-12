@@ -52,7 +52,8 @@ writes in Portuguese; UI text in English. State as of 2026-10-12.
 - **Portal** budget.pkbhomes.com/ops/ (`frontend/public/ops/index.html`, GitHub Pages) reads
   `ops.snapshots` (board) + live outbox. **Field channel** /ops/field/. **Ask** = Edge Function
   `supabase/functions/ops-ask` (Sonnet 5.5; tools incl. `search_daily_logs`, `get_daily_logs`
-  with coverage gaps). Field = `supabase/functions/ops-field`. Anthropic key: Supabase secret
+  with coverage gaps, `get_failed_inspections` — failed inspections by type across jobs, names merged in
+  `_shared/failed_inspections.mjs`, request #8). Field = `supabase/functions/ops-field`. Anthropic key: Supabase secret
   `ANTHROPIC_API_KEY` (on 10/12 the account behind it hit its spend limit, blocked until 11/01 —
   Ask/field summaries fail until the key is replaced with one from an org with credit).
 - **Portal roles** (`ops.portal_users`): admin Victor; partners Thiago, Guilherme, Cristiano, Daniela,
