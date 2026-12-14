@@ -41,7 +41,7 @@ export function clock(job, asOf) {
   // Construction is finished when Buildertrend (or the control sheet) marks the job completed;
   // the CO comes after and closes the permit. End date: Buildertrend Actual Completion when it
   // is already in the past, else the last passed inspection.
-  const completed = job.status === 'completed' || job.bt_closed;
+  const completed = job.status === 'completed' || job.bt_closed || !!job.co_at; // a CO means the house is finished
   const lastPass = (job.inspections || []).filter((i) => i.passed && i.at).map((i) => iso(i.at)).sort().pop() || null;
   const btDone = job.bt_actual_completion && iso(job.bt_actual_completion) <= today ? iso(job.bt_actual_completion) : null;
   const finishedAt = completed ? (btDone || lastPass || null) : null;
