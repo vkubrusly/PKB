@@ -49,6 +49,8 @@ if (process.argv[1]?.endsWith('bills_index.mjs')) {
   if (!loggedIn) { console.error('session expired'); await browser.close(); process.exit(1); }
   const all = await billsIndex(page, { log: console.log, discover: process.argv.includes('--discover'), statuses: (process.argv.find((a) => a.startsWith('--statuses='))?.slice(11) ?? process.env.BT_BILL_STATUSES ?? '').split(',') });
   console.log(`bills: ${all.length} · distinct ids ${new Set(all.map((b) => b.id)).size}`);
+  // --dump: every bill as gzip+base64 JSON on one line (for the Gui x Buildertrend reconciliation).
+  if (process.argv.includes('--dump')) { const { gzipSync } = await import('node:zlib'); console.log('DUMP GZB64:' + gzipSync(JSON.stringify(all)).toString('base64')); }
   for (const b of all.filter((b) => words.some((w) => `${b.number} ${b.title} ${b.payTo}`.toLowerCase().includes(w)))) console.log(JSON.stringify(b));
   await browser.close();
 }
