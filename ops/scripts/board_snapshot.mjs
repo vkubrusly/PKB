@@ -14,6 +14,8 @@ import { progressAll } from '../analysis/inspection_progress.mjs';
 import { jobPhase, phaseAverages, PHASES, STANDBY } from '../analysis/phase_board.mjs';
 
 const prog = await progressAll();
+// CO date: ops.jobs.co_at when set, else the building permit's final date once the county shows the CO.
+const coDate = (b) => (b?.finaled_at && b.finaled_at <= new Date().toISOString().slice(0, 10) && /certificate of occupancy|\bc\.?o\.?\b|finaled/i.test(b.portal_status || '') ? b.finaled_at : null);
 const d = (x) => (x ? String(x).slice(0, 10) : null);
 const short = (s) => (s || '').replace(/ - 1 ?& ?2 Res(idential)? Fam(ily)?/i, '').replace(/1&2 Res Fam/i, '').replace(/ \((Permits|Building Permits|Permit & Plan|Permits & 911 Plans)\)/, '').replace(/ Department Review$/, '').trim();
 const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -90,7 +92,7 @@ for (const [xid, x] of J) {
   const openCorr = lastRound?.reviews.filter((r) => r.failed) || [];
   // 2nd invoice paid: earliest Buildertrend "paid" e-mail for the 2nd Installment of this job.
   const paid2 = mail.filter((m) => m.job_number === x.job_number && m.category === 'bt_invoice_paid' && /2nd\s+installment/i.test(m.parsed?.title || '')).map((m) => d(m.received_at)).sort()[0] || null;
-  const ck = b ? clock({ second_invoice_paid_at: paid2, status: x.status, bt_closed: x.bt ? x.bt.status !== 1 : false, bt_actual_start: x.bt?.actualStart, bt_actual_completion: x.bt?.actualCompletion, issued_at: b.issued_at, co_at: x.co_at, second_draw_at: x.second_draw_at, pauses: x.pauses, inspections: b.inspections }) : { phase: 'no_permit' };
+  const ck = b ? clock({ second_invoice_paid_at: paid2, status: x.status, bt_closed: x.bt ? (x.bt.btStatus ? /warranty|closed/i.test(x.bt.btStatus) : x.bt.status !== 1) : false, bt_actual_start: x.bt?.actualStart, bt_actual_completion: x.bt?.actualCompletion, issued_at: b.issued_at, co_at: x.co_at || coDate(b), second_draw_at: x.second_draw_at, pauses: x.pauses, inspections: b.inspections }) : { phase: 'no_permit' };
   x.clock = ck;
   const ph = jobPhase(x, b, ck);
   x.phase_entries = ph.entries;
