@@ -231,8 +231,19 @@ const o = process.argv.indexOf('--out');
 if (o > 0) writeFileSync(process.argv[o + 1], json);
 if (!process.argv.includes('--no-store')) {
   const org = keep[0]?.org_id;
+  // The snapshot outgrew one SQL request (413 since 12/03): write it in pieces under a staging
+  // kind, add the per-job files in ~600 KB batches, then publish it as 'board' in one step.
   const tag = '$snap' + Math.random().toString(36).slice(2, 8) + '$';
-  await sql(`insert into ops.snapshots (org_id, kind, data) values ('${org}', 'board', ${tag}${json}${tag}::jsonb)`);
+  const q = (v) => `${tag}${JSON.stringify(v)}${tag}::jsonb`;
+  const { files: _f, ...head } = out;
+  const [{ id }] = await sql(`insert into ops.snapshots (org_id, kind, data) values ('${org}', 'board_staging', ${q({ ...head, files: {} })}) returning id`);
+  let batch = {}, size = 0;
+  const flush = async () => { if (!size) return; await sql(`update ops.snapshots set data = jsonb_set(data, '{files}', (data->'files') || ${q(batch)}) where id = ${id}`); batch = {}; size = 0; };
+  for (const [k, v] of Object.entries(files)) { const n = JSON.stringify(v).length; if (size + n > 600000) await flush(); batch[k] = v; size += n; }
+  await flush();
+  if (process.argv.includes('--stage-only')) { const [{ n }] = await sql(`select jsonb_object_keys_count n from (select count(*)::int jsonb_object_keys_count from ops.snapshots, jsonb_object_keys(data->'files') where id = ${id}) x`); console.log(`staged ${n} files`); await sql(`delete from ops.snapshots where id = ${id}`); process.exit(0); }
+  await sql(`update ops.snapshots set kind = 'board', created_at = now() where id = ${id}`);
+  await sql(`delete from ops.snapshots where kind = 'board_staging' and created_at < now() - interval '1 day'`);
   await sql(`delete from ops.snapshots where kind = 'board' and created_at < now() - interval '14 days'`);
 }
 console.log(`board snapshot: ${rows.length} jobs · ${pkb.length} PKB · ${(json.length / 1024).toFixed(0)} KB${process.argv.includes('--no-store') ? ' · not stored' : ' · stored'}`);
