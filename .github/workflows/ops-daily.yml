@@ -160,6 +160,9 @@ jobs:
           ORANGE_PORTAL_PASS: ${{ secrets.ORANGE_PORTAL_PASS }}
           ORANGE_PORTAL_USER_2: ${{ secrets.ORANGE_PORTAL_USER_2 }}
           ORANGE_PORTAL_PASS_2: ${{ secrets.ORANGE_PORTAL_PASS_2 }}
+          # Accela (Citrus, Charlotte, North Port): the web record page blocks robots since 12/07/26; with this
+          # App ID (developer.accela.com, Citizen app) they are read through Accela's official API instead.
+          ACCELA_APP_ID: ${{ secrets.ACCELA_APP_ID }}
         run: node scripts/collect_all.mjs ${{ inputs.limit && format('--limit {0}', inputs.limit) || '' }}
 
       - name: Load into Supabase

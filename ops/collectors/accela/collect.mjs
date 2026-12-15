@@ -199,6 +199,11 @@ async function inspectionDetails(path) {
 async function collectOne(number) {
   if (!(await openRecord(number))) return { permitNumber: number, found: false, error: 'record not found' };
   const url = page.url();
+  // Since 12/07/26 Accela's Cloudflare answers the record page with "Sorry, you have been blocked". That page
+  // has no "Record Status", and loading it as data wiped the status / CO of every Accela permit (status null,
+  // "in review"). A page without the record header is never data: found = false keeps the database as it was.
+  const blocked = await page.evaluate(() => /Attention Required|Cloudflare/i.test(document.title) || /you have been blocked/i.test(document.body.innerText) || !/Record Status:/i.test(document.body.innerText));
+  if (blocked) return { permitNumber: number, found: false, blocked: true, error: 'record page blocked by Accela (Cloudflare) or empty — nothing loaded' };
   const head = await page.evaluate(() => {
     const t = document.body.innerText;
     const g = (re) => (re.exec(t) || [])[1]?.trim() || null;

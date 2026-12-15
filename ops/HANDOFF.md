@@ -31,7 +31,9 @@ writes in Portuguese; UI text in English. State as of 2026-10-12.
 ## Secrets (names and where they live — never the values)
 - GitHub Actions secrets: `SUPABASE_ACCESS_TOKEN` (expires 10/2027; the watchdog e-mails Victor if it
   is refused), `BT_COOKIES_JSON` (bot's Buildertrend session), `BOT_EMAIL_PASSWORD` (bot Gmail app
-  password). Repo variables: `OPS_SEND_ENABLED`, `OPS_BT_POST`, `OPS_R1_ENABLED`.
+  password), `ACCELA_APP_ID` (optional: Accela Construct API App ID, Citizen app on developer.accela.com —
+  when set, Citrus / Charlotte / North Port go through `collectors/accela/api.mjs`).
+  Repo variables: `OPS_SEND_ENABLED`, `OPS_BT_POST`, `OPS_R1_ENABLED`.
 - Supabase: Edge Function secret `ANTHROPIC_API_KEY`; Vault `github_actions_token` (GitHub token with
   Actions permission, used by pg_cron to dispatch workflows).
 - Claude environment "PKB Ops": `SUPABASE_ACCESS_TOKEN`.
@@ -99,6 +101,11 @@ writes in Portuguese; UI text in English. State as of 2026-10-12.
   (read from the bot mailbox) (Victor, 11/19).
 
 ## Open items
+- Accela (Citrus, Charlotte, North Port) blocked since 2026-12-07: the record page answers robots with
+  Cloudflare "Sorry, you have been blocked" (search still works). The web collector now writes such a page as
+  found = false (it had wiped status / ops_status of every Accela permit; one-time repair:
+  `scripts/restore_accela_status.mjs --apply`). Way back in: secret `ACCELA_APP_ID` (official API: status +
+  inspections; rounds/reviews/conditions stay as last collected). Not to be worked around in the browser.
 - Orange (FastTrack): collected every round since 2026-10-14 with both contractor logins (GitHub secrets
   `ORANGE_PORTAL_USER/PASS`, `ORANGE_PORTAL_USER_2/PASS_2`; which permit is on which login:
   `config/fasttrack_accounts.json`). Reviewer comments and inspector notes come from the portal's PDF reports.
