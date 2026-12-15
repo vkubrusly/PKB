@@ -11,6 +11,7 @@ import { sql } from './sb.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { clock, summarize } from '../analysis/construction_clock.mjs';
 import { progressAll } from '../analysis/inspection_progress.mjs';
+import { failuresAll } from '../analysis/inspection_failures.mjs';
 import { jobPhase, phaseAverages, PHASES, STANDBY } from '../analysis/phase_board.mjs';
 
 const prog = await progressAll();
@@ -225,6 +226,8 @@ const VI = (await sql(`select count(*) filter (where status in ('needs_review', 
     (count(*) filter (where status = 'error') + (select count(*) from ops.vendor_invoice_lines where bt_status in ('error', 'unknown')))::int errors
   from ops.vendor_invoices`).catch(() => []))[0];
 if (VI) agg.vendor_invoices = VI;
+// Every performed inspection by step name, for the "Failures by inspection name" report (change request #9).
+agg.insp_fail = await failuresAll();
 const out = { asOf: new Date().toISOString().slice(0, 10), builtAt: new Date().toISOString(), jobs: rows, fails: recentFails.slice(0, 14), ...agg, files };
 const json = JSON.stringify(out);
 const o = process.argv.indexOf('--out');
@@ -235,8 +238,9 @@ if (!process.argv.includes('--no-store')) {
   // kind, add the per-job files in ~600 KB batches, then publish it as 'board' in one step.
   const tag = '$snap' + Math.random().toString(36).slice(2, 8) + '$';
   const q = (v) => `${tag}${JSON.stringify(v)}${tag}::jsonb`;
-  const { files: _f, ...head } = out;
+  const { files: _f, insp_fail, ...head } = out;
   const [{ id }] = await sql(`insert into ops.snapshots (org_id, kind, data) values ('${org}', 'board_staging', ${q({ ...head, files: {} })}) returning id`);
+  await sql(`update ops.snapshots set data = jsonb_set(data, '{insp_fail}', ${q(insp_fail)}) where id = ${id}`);
   let batch = {}, size = 0;
   const flush = async () => { if (!size) return; await sql(`update ops.snapshots set data = jsonb_set(data, '{files}', (data->'files') || ${q(batch)}) where id = ${id}`); batch = {}; size = 0; };
   for (const [k, v] of Object.entries(files)) { const n = JSON.stringify(v).length; if (size + n > 600000) await flush(); batch[k] = v; size += n; }

@@ -390,6 +390,17 @@ footer{margin-top:30px;font-size:12.5px;color:var(--ink-3);border-top:1px solid 
       <div class="panel"><div class="hd"><h3>Failure rate by inspection type</h3><span class="note">failed / total</span></div><div class="bars" id="c-insp"></div></div>
       <div class="panel"><div class="hd"><h3>Most recent failures</h3></div><div class="list" id="t-fails2"></div></div>
     </div>
+    <div class="panel" id="ifPanel"><div class="hd"><h3>Failures by inspection name</h3><span class="note" id="ifCnt"></span></div>
+      <div class="tools">
+        <select id="ifCounty" aria-label="County"><option value="">All counties</option><option value="Marion">Marion</option><option value="Citrus">Citrus</option><option value="other">Other counties</option></select>
+        <select id="ifCo" aria-label="Company"><option value="">PKB + Prime</option><option value="PKB">PKB</option><option value="Prime">Prime</option></select>
+        <select id="ifPortal" aria-label="Portal"><option value="">All portals</option><option value="energov:marion">EnerGov Marion</option><option value="accela:citrus">Accela Citrus</option><option value="other">Other portals</option></select>
+        <span><input type="date" id="ifFrom" aria-label="From"> – <input type="date" id="ifTo" aria-label="To"></span>
+        <select id="ifSort" aria-label="Sort"><option value="failed">Sort by failures</option><option value="rate">Sort by failure rate</option></select>
+      </div>
+      <div class="tbl"><table><thead><tr><th>Inspection</th><th class="num">Performed</th><th class="num">Failed</th><th class="num">Rate</th><th class="num">Not ready / out of order<br><span class="note">keyword in comment</span></th><th class="num">Technical</th><th>Jobs with a failure</th></tr></thead><tbody id="ifTb"></tbody></table></div>
+      <p class="note">Performed = approved + failed (Pending, Requested, Scheduled, Cancel, Rescheduled and Not Required left out); date = inspection date on the portal. Name = the progress step name of the county checklist. "Not ready / out of order" is a keyword classification of the inspector's comment ("not ready", "order of inspections", "no workers", "unable to inspect", "no door code", "not formed"); every other failure counts as technical. Click a row for the failed inspections behind it.</p>
+    </div>
     <p class="note">Estimates use PKB's own history per county (median days from permit issued to each inspection); Marion and Citrus are collected every morning with the inspector's comments. The CO date will be estimated once at least three jobs have reached their finals on the portal.</p>
   </section>
 
@@ -944,6 +955,28 @@ function renderInsp(){
   $('#t-fails2').innerHTML = failsHtml(D.fails.filter(f => J().some(j => j.job_number === f.job_number)));
 }
 ['iq','iStage','iSup'].forEach(id => $('#'+id).addEventListener('input', renderInsp));
+/* failures by inspection name (change request #9) */
+let ifOpen = null;
+function renderInspFail(){
+  const all = D.insp_fail || [];
+  if (!all.length) { $('#ifTb').innerHTML = '<tr><td colspan="7"><div class="empty">No inspection data in this snapshot yet.</div></td></tr>'; $('#ifCnt').textContent = ''; return; }
+  const cty = $('#ifCounty').value, co = $('#ifCo').value, po = $('#ifPortal').value, from = $('#ifFrom').value, to = $('#ifTo').value, sort = $('#ifSort').value;
+  const rows = all.filter(r => (!cty || (cty === 'other' ? !['Marion','Citrus'].includes(r.cty) : r.cty === cty)) && (!co || r.co === co)
+    && (!po || (po === 'other' ? !['energov:marion','accela:citrus'].includes(r.p) : r.p === po)) && (!from || (r.d && r.d >= from)) && (!to || (r.d && r.d <= to)));
+  const m = new Map();
+  for (const r of rows) { const x = m.get(r.n) || {name:r.n, done:0, failed:0, not_ready:0, technical:0, jobs:new Set(), list:[]}; x.done++; if (r.f) { x.failed++; x[r.c]++; x.jobs.add(r.j); x.list.push(r); } m.set(r.n, x); }
+  const rk = [...m.values()].map(x => ({...x, rate: x.failed / x.done, jobs: [...x.jobs].sort()}))
+    .sort((a,b) => (sort === 'rate' ? b.rate - a.rate || b.failed - a.failed : b.failed - a.failed || b.rate - a.rate) || a.name.localeCompare(b.name));
+  const ds = rows.map(r => r.d).filter(Boolean).sort(), nf = rows.filter(r => r.f).length;
+  $('#ifCnt').textContent = `${rows.length} performed · ${nf} failed · ${rk.length} names${ds.length ? ` · ${fmt(ds[0])} – ${fmt(ds[ds.length-1])}` : ''} · source: county portals`;
+  const CL = {not_ready:'not ready / out of order', technical:'technical'};
+  $('#ifTb').innerHTML = rk.map(x => `<tr data-ifn="${esc(x.name)}" style="cursor:pointer"><td>${esc(x.name)}</td><td class="num">${x.done}</td><td class="num">${x.failed}</td><td class="num">${Math.round(x.rate*100)}%</td><td class="num">${x.not_ready}</td><td class="num">${x.technical}</td><td class="mono">${x.jobs.length ? `${x.jobs.length}: ${x.jobs.map(esc).join(', ')}` : '—'}</td></tr>`
+    + (ifOpen === x.name ? `<tr><td colspan="7">${x.list.length ? `<div class="tbl"><table><thead><tr><th>Job</th><th>Date</th><th>Status</th><th>Class</th><th>Inspector's comment</th></tr></thead><tbody>${x.list.sort((a,b) => String(b.d).localeCompare(String(a.d))).map(r => `<tr data-job="${esc(r.j)}"><td class="mono">${esc(r.j)}<span class="sub">${esc(r.co || '')} · ${esc(r.cty || '')}</span></td><td>${fmt(r.d)}</td><td>${esc(r.st)}${r.ins ? `<span class="sub">${esc(r.ins)}</span>` : ''}</td><td>${CL[r.c]}</td><td>${r.cm ? esc(r.cm) : '<span class="note">no comment on the portal</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<span class="note">No failures in the filter.</span>'}</td></tr>` : '')).join('')
+    || '<tr><td colspan="7"><div class="empty">No inspections match.</div></td></tr>';
+}
+['ifCounty','ifCo','ifPortal','ifFrom','ifTo','ifSort'].forEach(id => $('#'+id).addEventListener('input', renderInspFail));
+$('#ifTb').addEventListener('click', e => { const r = e.target.closest('[data-ifn]'); if (!r) return; ifOpen = ifOpen === r.dataset.ifn ? null : r.dataset.ifn; renderInspFail(); });
+
 
 /* daily logs */
 const roleOf = n => { const p = (D.directory || []).find(p => [p.name, p.bt_name].some(x => x && x.replace(/\s+/g,' ').toLowerCase() === String(n||'').replace(/\s+/g,' ').toLowerCase())); return p ? p.role : 'other'; };
@@ -1473,7 +1506,7 @@ $('#bq').oninput = renderBoard; $('#bSup').onchange = renderBoard;
 
 function renderAll(){
   document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.co === CO));
-  renderToday(); renderBoard(); renderPermits(); renderInsp(); renderDlogs(); renderKpis(); renderClock();
+  renderToday(); renderBoard(); renderPermits(); renderInsp(); renderInspFail(); renderDlogs(); renderKpis(); renderClock();
   if (mapState) mapState.draw();
 }
 renderCharts(); renderAll(); renderIdeas();
