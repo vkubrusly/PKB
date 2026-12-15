@@ -93,13 +93,33 @@ const headers = { ...clean(listReq.headers), 'content-type': 'application/json' 
 const xHeaders = { ...clean(apixHeaders || listReq.headers), 'content-type': 'application/json' };
 
 // Every item of the jobs: the list call month by month (it takes several jobs at once).
+// Since 12/02/26 (88 jobs, after every Buildertrend job became monitored) one call with every job came back
+// empty and nothing was marked for two weeks: the jobs now go in batches, a batch that fails is retried job by
+// job, and every failed call is reported instead of being read as "no items".
+const LIST_BATCH = 10;
+const listErrors = new Map();   // job ids → reason, for the summary
+async function listMonth(ids, d) {
+  const res = await page.request.post(listReq.url, { headers, data: JSON.stringify({ ...JSON.parse(listReq.body), startDate: d, selectedJobIds: ids, perDayLimit: 200 }) });
+  const j = await res.json().catch(() => null);
+  if (!res.ok() || !Array.isArray(j?.data?.calendarItems)) throw new Error(`HTTP ${res.status()}${j ? '' : ' (not JSON)'} ${j ? JSON.stringify(j).slice(0, 160) : ''}`.trim());
+  return j.data.calendarItems;
+}
 async function listItems(ids) {
   const items = new Map();
-  for (let k = -14; k <= 8; k++) {
-    const now = new Date(); const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + k, 1)).toISOString().slice(0, 10) + 'T00:00:00';
-    const res = await page.request.post(listReq.url, { headers, data: JSON.stringify({ ...JSON.parse(listReq.body), startDate: d, selectedJobIds: ids, perDayLimit: 200 }) });
-    const j = await res.json().catch(() => null);
-    for (const it of j?.data?.calendarItems || []) items.set(String(it.id), it);
+  const now = new Date();
+  const months = []; for (let k = -14; k <= 8; k++) months.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + k, 1)).toISOString().slice(0, 10) + 'T00:00:00');
+  for (let b = 0; b < ids.length; b += LIST_BATCH) {
+    const batch = ids.slice(b, b + LIST_BATCH);
+    for (const d of months) {
+      try { for (const it of await listMonth(batch, d)) items.set(String(it.id), it); }
+      catch (err) {
+        // One job can spoil the whole call: retry each job of the batch alone.
+        for (const id of batch) {
+          try { for (const it of await listMonth([id], d)) items.set(String(it.id), it); }
+          catch (e1) { if (!listErrors.has(id)) { listErrors.set(id, e1.message); console.error(`schedule list failed for job ${ev[id]?.job || ''} (Buildertrend ${id}): ${e1.message}`); } }
+        }
+      }
+    }
   }
   return [...items.values()];
 }
@@ -252,7 +272,8 @@ if (UNDO) {
   await browser.close(); process.exit(bad && !ok ? 1 : 0);
 }
 const items = await listItems(jobIds);
-console.log(`${items.length} schedule items in ${jobIds.length} job(s)`);
+console.log(`${items.length} schedule items in ${jobIds.length} job(s)${listErrors.size ? ` · list failed for ${listErrors.size} job(s)` : ''}`);
+if (!items.length && jobIds.length) { console.log('::warning::Buildertrend Schedule: no item read for any job — nothing can be marked'); await browser.close(); process.exit(1); }
 
 const todo = [];
 for (const it of items) {
