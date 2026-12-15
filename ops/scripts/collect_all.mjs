@@ -21,6 +21,9 @@ const COLLECTORS = {
   'accela:northport': ['collectors/accela/collect.mjs', 'northport'],
   'fasttrack:orange': ['collectors/fasttrack/collect.mjs', 'orange'],
 };
+// Accela's web record page blocks robots since 12/07/26 (Cloudflare): with an App ID from developer.accela.com
+// (secret ACCELA_APP_ID) the Accela counties go through the official API instead (collectors/accela/api.mjs).
+if (process.env.ACCELA_APP_ID) for (const k of Object.keys(COLLECTORS)) if (k.startsWith('accela:')) COLLECTORS[k] = ['collectors/accela/api.mjs', COLLECTORS[k][1]];
 
 const rows = await sql(`select portal, stage, number from ops.monitoring_queue where stage <> 'done' and number is not null order by portal, stage, number`);
 const groups = {};
