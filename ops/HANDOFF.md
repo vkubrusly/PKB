@@ -1,5 +1,7 @@
 # PKB Ops — handoff for a new Claude session
 
+> Antes deste arquivo, leia `ops/MEMORIA_STATUS.md` (status atual, pendências e regra de sessões).
+
 Read this first, then `README.md` and `ARCHITECTURE.md`. Owner: **Victor Kubrusly** (victor@pkbhomes.com),
 writes in Portuguese; UI text in English. State as of 2026-10-12.
 
