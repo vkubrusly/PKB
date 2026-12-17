@@ -46,4 +46,5 @@ Ao fechar/arquivar uma sessão, atualizar a seção **Status atual** e **Pendên
 - Merges aguardando ok do Victor (branch `claude/relaxed-bohr-ajdii5`): correção da assinatura
   (`ops/rules/corrections.mjs`); ferramentas de conciliação + `bill_create`/`bills_index`.
 - Confirmar se o Marcelo conseguiu criar a senha.
+- Ask do portal: roteamento de modelo por complexidade (Haiku/Sonnet/Opus 5.5) pronto na branch de trabalho (commit 8de2dfe); falta ok do Victor para merge + deploy (workflow Deploy AI functions).
 - Oferta em aberto: e-mail ao Guilherme com Stefano em cópia para cada lead do site.
