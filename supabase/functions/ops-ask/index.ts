@@ -22,7 +22,29 @@ import { publishableKey } from '../_shared/keys.ts';
 type Any = any;
 
 // Sonnet 5.5: Victor's choice for cost (2026-09-30); Opus stays as the fallback.
-const MODELS = [Deno.env.get('OPS_ASK_MODEL') || 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-opus-5-5'].filter((v, i, a) => a.indexOf(v) === i);
+// Model routing by question complexity (Victor, 12/17/26). OPS_ASK_MODEL forces one model for every question.
+//   simple  → Haiku 5.5, effort low   (short lookups: status, date, who, number of one job)
+//   normal  → Sonnet 5.5, effort medium
+//   complex → Opus 5.5, effort medium (analysis, comparisons, finance, many jobs, long questions)
+type Tier = 'simple' | 'normal' | 'complex';
+const TIER_MODEL: Record<Tier, { model: string; effort: string }> = {
+  simple: { model: 'claude-haiku-5-5', effort: 'low' },
+  normal: { model: 'claude-sonnet-5-5', effort: 'medium' },
+  complex: { model: 'claude-opus-5-5', effort: 'medium' },
+};
+const COMPLEX = /\b(analis|anális|analy[sz]|compar|por ?que|why|tend[eê]nc|trend|relat[oó]rio|report|resum[oa] (geral|de todas)|todas as (obras|casas)|all (jobs|houses)|proje[cç][aã]o|forecast|estrat[eé]g|strateg|financ|qbo|quickbooks|draw|lucro|profit|margem|margin|custo total|budget|or[cç]amento|ranking|piores?|melhores?|atras(o|ad)|delay|causa|cause)/i;
+const SIMPLE = /\b(status|qual|quais|quando|quem|onde|tem |existe|n[uú]mero|number|permit|inspe[cç]|inspection|telefone|phone|endere[cç]o|address|data|date|what|when|who|where|is there)\b/i;
+function pickTier(q: string): Tier {
+  const t = q.trim();
+  if (t.length > 400 || COMPLEX.test(t)) return 'complex';
+  if (t.length <= 160 && SIMPLE.test(t)) return 'simple';
+  return 'normal';
+}
+function modelsFor(tier: Tier): string[] {
+  const forced = Deno.env.get('OPS_ASK_MODEL');
+  const chain = forced ? [forced] : [TIER_MODEL[tier].model];
+  return [...chain, 'claude-sonnet-5-5', 'claude-opus-5-5'].filter((v, i, a) => a.indexOf(v) === i);
+}
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 // The board snapshot is ~1 MB; keep it in the worker between calls, keyed by its timestamp.
@@ -266,9 +288,12 @@ Deno.serve(async (req) => {
     const tools = me?.finance ? [...TOOLS, QBO_TOOL, DRAWS_TOOL] : TOOLS;
     const used = new Set<string>();
     const proposals: Any[] = [];
+    let tier: Tier = pickTier(question);
+    let MODELS = modelsFor(tier);
     let model = MODELS[0], resp: Any = null;
+    const start = messages.length;
     for (let turn = 0; turn < 10; turn++) {
-      const params = { max_tokens: 16000, system, tools, messages, output_config: { effort: 'medium' } };
+      const params = { max_tokens: 16000, system, tools, messages, output_config: { effort: TIER_MODEL[tier].effort } };
       if (turn === 0) {
         // pick the first model this API key can use, then stay on it for the whole loop
         for (let m = 0; m < MODELS.length; m++) {
@@ -280,7 +305,14 @@ Deno.serve(async (req) => {
       const u = resp.usage || {};
       sb.rpc('ops_log_usage', { p_feature: 'ask', p_model: resp.model || model, p_in: u.input_tokens || 0, p_out: u.output_tokens || 0, p_cache_read: u.cache_read_input_tokens || 0, p_cache_write: u.cache_creation_input_tokens || 0 }).then(() => {}, () => {});
       if (resp.stop_reason === 'refusal') return json({ text: 'Não consigo responder a essa pergunta.', used: [...used], proposals });
-      if (resp.stop_reason !== 'tool_use') break;
+      if (resp.stop_reason !== 'tool_use') {
+        // A simple question that Haiku could not answer (no text) goes up once to Sonnet.
+        const said = (resp.content || []).some((b: Any) => b.type === 'text' && String(b.text || '').trim());
+        if (tier === 'simple' && !said && !Deno.env.get('OPS_ASK_MODEL')) {
+          tier = 'normal'; MODELS = modelsFor(tier); model = MODELS[0]; messages.length = start; turn = -1; continue;
+        }
+        break;
+      }
       messages.push({ role: 'assistant', content: resp.content });
       const results: Any[] = [];
       for (const b of resp.content.filter((x: Any) => x.type === 'tool_use')) {
@@ -291,7 +323,7 @@ Deno.serve(async (req) => {
       messages.push({ role: 'user', content: results });
     }
     const text = (resp?.content || []).filter((b: Any) => b.type === 'text').map((b: Any) => b.text).join('\n').trim();
-    return json({ text: text || (resp?.stop_reason === 'max_tokens' ? '(resposta cortada)' : ''), used: [...used], proposals, snapshot_at: at, model });
+    return json({ text: text || (resp?.stop_reason === 'max_tokens' ? '(resposta cortada)' : ''), used: [...used], proposals, snapshot_at: at, model, tier });
   } catch (e) {
     const status = (e as Any)?.status;
     return json({ error: status === 429 ? 'Muitas perguntas agora — tente em um minuto.' : String((e as Error).message || e) }, status === 429 ? 429 : 500);

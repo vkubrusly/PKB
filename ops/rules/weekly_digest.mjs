@@ -48,7 +48,7 @@ const [wk] = await sql(`select
   (select count(*) from ops.jobs where org_id = ${org} and signed_at > now() - interval '7 days')::int signed`);
 
 // AI usage this month (field channel + Ask), at list prices per million tokens.
-const PRICE = { 'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10] };
+const PRICE = { 'claude-haiku-5-5': [0.1, 0.5], 'claude-opus-5-5': [4, 20], 'claude-opus-5': [5, 25], 'claude-sonnet-5-5': [2, 10], 'claude-sonnet-5': [2, 10] };
 const usage = await sql(`select feature, model, count(*)::int calls, sum(input_tokens)::bigint i, sum(output_tokens)::bigint o, sum(cache_read)::bigint cr, sum(cache_write)::bigint cw
   from ops.ai_usage where org_id = ${org} and at >= date_trunc('month', now()) group by 1, 2`);
 const cost = (r) => { const [pi, po] = PRICE[String(r.model).replace(/-\d{8}$/, '')] || [4, 20]; return (Number(r.i) * pi + Number(r.o) * po + Number(r.cr) * pi * 0.1 + Number(r.cw) * pi * 1.25) / 1e6; };
