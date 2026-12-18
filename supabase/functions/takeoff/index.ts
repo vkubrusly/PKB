@@ -99,21 +99,33 @@ Deno.serve(async (req) => {
       : '';
 
     const anthropic = new Anthropic({ apiKey });
-    const resp = await anthropic.messages.create({
-      model: 'claude-opus-5',
+    // Opus 5.5 rejects a forced tool_choice: ask for the tool with "auto" + an explicit instruction,
+    // and fall back once to Opus 5 (forced tool) if no emit_takeoff call comes back.
+    const content = [
+      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
+      { type: 'text', text: `Do the full material take-off for this plan set. ${areaHint}\nReturn the result by calling the emit_takeoff tool.` },
+    ];
+    let resp = await anthropic.messages.create({
+      model: 'claude-opus-5-5',
       max_tokens: 16000,
       thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' },
       system: SYSTEM,
       tools: [EMIT_TOOL],
-      tool_choice: { type: 'tool', name: 'emit_takeoff' },
-      messages: [{
-        role: 'user',
-        content: [
-          { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } },
-          { type: 'text', text: `Do the full material take-off for this plan set. ${areaHint}` },
-        ],
-      }],
-    });
+      tool_choice: { type: 'auto' },
+      messages: [{ role: 'user', content }],
+    } as Parameters<typeof anthropic.messages.create>[0]) as Anthropic.Message;
+    if (!resp.content.some((b) => b.type === 'tool_use')) {
+      resp = await anthropic.messages.create({
+        model: 'claude-opus-5',
+        max_tokens: 16000,
+        thinking: { type: 'adaptive' },
+        system: SYSTEM,
+        tools: [EMIT_TOOL],
+        tool_choice: { type: 'tool', name: 'emit_takeoff' },
+        messages: [{ role: 'user', content }],
+      } as Parameters<typeof anthropic.messages.create>[0]) as Anthropic.Message;
+    }
 
     const call = resp.content.find((b) => b.type === 'tool_use');
     if (!call || call.type !== 'tool_use') return json({ error: 'A IA não retornou o take-off.' }, 502);

@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
 
     const anthropic = new Anthropic({ apiKey });
     const resp = await anthropic.messages.create({
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-5',
       max_tokens: 3000,
       tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 3 }],
       messages: [{
