@@ -47,4 +47,5 @@ Ao fechar/arquivar uma sessão, atualizar a seção **Status atual** e **Pendên
   (`ops/rules/corrections.mjs`); ferramentas de conciliação + `bill_create`/`bills_index`.
 - Confirmar se o Marcelo conseguiu criar a senha.
 - Ask do portal: roteamento por complexidade (Haiku/Sonnet/Opus 5.5) no ar desde 12/18/26; price-search, product-detail e takeoff no Opus 5.5. Conferir em ops.ai_usage na semana seguinte (modelo por pergunta, custo).
+- Ask: tool `search_permits` (permits já coletados de todas as obras/condados, filtro por condado/status/stage/número) no branch `claude/ask-search-permits` (12/22/26) — aguardando ok do Victor para merge + deploy (Deploy AI functions). Proposta seguinte: `propose_collect_permits` (coleta sob demanda via workflow, com confirmação; sem burlar CAPTCHA/WAF).
 - Oferta em aberto: e-mail ao Guilherme com Stefano em cópia para cada lead do site.
