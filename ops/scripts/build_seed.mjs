@@ -219,16 +219,20 @@ for (const county of existsSync(portalDir) ? readdirSync(portalDir) : []) {
     const num = permitToJob[p.number];
     if (!num) continue; // permit not in the spreadsheet
     const caseSel = `(select id from ops.permit_cases where org_id = (select id from _org) and portal = ${q(portal)} and number = ${q(p.number)})`;
+    // Accela API file (collectors/accela/api.mjs): only the record status and the inspections. Issuance, rounds,
+    // reviews and conditions are not in it, so the case keeps what the last web collection loaded.
+    const apiOnly = d.source === 'api';
+    if (apiOnly) w(`update ops.permit_cases set portal_case_id = coalesce(${q(p.caseId)}, portal_case_id), portal_status = coalesce(${q(p.status)}, portal_status), last_collected_at = ${q(p.collectedAt)} where id = ${caseSel};`);
     const lastSub = p.submittals[p.submittals.length - 1];
     const ops = p.issuedAt ? 'issued' : /fees? due/i.test(p.status) ? 'fees_due' : lastSub && /re-?submit|revisions? required|failed verification/i.test(lastSub.status) ? 'corrections' : 'in_review';
     // Corrections: the ball is with whoever coordinates the house's permit (ops.jobs.permit_office) — Sovereign or PKB.
     const ball = p.issuedAt ? 'null' : ops === 'corrections' ? `(select case when permit_office = 'sovereign' then 'sovereign' else 'pkb' end from ops.jobs where id = ops.permit_cases.job_id)` : q(ops === 'fees_due' ? 'pkb' : 'county');
-    w(`update ops.permit_cases set portal_case_id = ${q(p.caseId)}, portal_status = ${q(p.status)}, ops_status = ${q(ops)}, ball_with = ${ball}, applied_at = coalesce(${qd(p.appliedAt)}, applied_at), issued_at = coalesce(${qd(p.issuedAt)}, issued_at), expires_at = ${qd(p.expiresAt)}, finaled_at = ${qd(p.finalizedAt)}, valuation = ${qn(p.valuation)}, square_feet = ${qn(p.squareFeet)}, fee_total = ${qn(p.feeSummary?.TotalFee)}, fee_unpaid = ${qn(p.feeSummary?.TotalUnpaidFee)}, last_collected_at = ${q(p.collectedAt)} where id = ${caseSel};`);
-    for (const s of p.submittals) {
+    if (!apiOnly) w(`update ops.permit_cases set portal_case_id = ${q(p.caseId)}, portal_status = ${q(p.status)}, ops_status = ${q(ops)}, ball_with = ${ball}, applied_at = coalesce(${qd(p.appliedAt)}, applied_at), issued_at = coalesce(${qd(p.issuedAt)}, issued_at), expires_at = ${qd(p.expiresAt)}, finaled_at = ${qd(p.finalizedAt)}, valuation = ${qn(p.valuation)}, square_feet = ${qn(p.squareFeet)}, fee_total = ${qn(p.feeSummary?.TotalFee)}, fee_unpaid = ${qn(p.feeSummary?.TotalUnpaidFee)}, last_collected_at = ${q(p.collectedAt)} where id = ${caseSel};`);
+    for (const s of apiOnly ? [] : p.submittals) {
       w(`insert into ops.submittals (org_id, permit_case_id, portal_id, round, type, status, submitted_at, due_at, completed_at) select (select id from _org), ${caseSel}, ${q(s.submittalId)}, ${s.round}, ${q(s.type)}, ${q(s.status)}, ${qd(s.submittedAt)}, ${qd(s.dueAt)}, ${qd(s.completedAt)}
 on conflict (permit_case_id, round) do update set status = excluded.status, completed_at = excluded.completed_at;`);
     }
-    for (const r of p.reviewItems) {
+    for (const r of apiOnly ? [] : p.reviewItems) {
       const failed = /re-?submit|denied|fail|disapprov|revisions? required|deficienc/i.test(r.status || '');
       w(`insert into ops.review_items (org_id, permit_case_id, submittal_id, portal_id, round, department, status, failed, reviewer, reviewer_email, due_at, completed_at, comments)
 select (select id from _org), ${caseSel}, (select id from ops.submittals where permit_case_id = ${caseSel} and round = ${r.round ?? 'null'}), ${q(r.itemReviewId)}, ${r.round ?? 'null'}, ${q(r.department)}, ${q(r.status)}, ${failed}, ${q(r.assignedTo)}, ${q(r.assignedToEmail)}, ${qd(r.dueAt)}, ${qd(r.completedAt)}, ${q(r.comments)}
@@ -248,7 +252,7 @@ from ops.permit_cases c where c.id = ${caseSel} on conflict (org_id, dedupe_key)
 select (select id from _org), ${caseSel}, ${q(i.number)}, ${q(i.type)}, ${q(i.status)}, ${passed}, ${failed}, ${!!i.reinspection}, ${qd(i.requestedAt)}, ${qd(i.scheduledAt)}, ${qd(i.actualAt)}, ${q(i.inspector)}, ${q(i.comments || null)}
 on conflict (permit_case_id, number) do update set status = excluded.status, passed = excluded.passed, failed = excluded.failed, actual_at = excluded.actual_at, inspector = coalesce(excluded.inspector, ops.inspections.inspector), comments = coalesce(excluded.comments, ops.inspections.comments);`);
     }
-    for (const h of p.holds) {
+    for (const h of apiOnly ? [] : p.holds) {
       const key = `${h.name}|${h.createdAt}|${(h.comments || '').slice(0, 40)}`;
       w(`insert into ops.holds (org_id, permit_case_id, portal_id, name, type, blocking, reason, comments, created_at, active)
 select (select id from _org), ${caseSel}, ${q(key)}, ${q(h.name)}, ${q(h.type)}, ${/stop/i.test(h.type || '')}, ${q(h.reason)}, ${q(h.comments)}, ${qd(h.createdAt)}, ${!!h.active}
